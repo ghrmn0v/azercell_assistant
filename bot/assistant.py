@@ -77,6 +77,9 @@ class KB:
         return res
 
     def _search(self, q, k=3, scopes=None):
+        low = str(q).lower()
+        if "kart" in low and re.search(r"artır|artir|yüklə|yukle|necə|nece", low):
+            q = f"{q} ödəniş kartından istifadə 1001 prefiks kodu"  # "kartla necə artırım" -> PAY-04 (məbləğ müddəti deyil)
         query = set(_tok(q))
         res = []
         for sid, doc in self.docs.items():
