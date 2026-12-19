@@ -1,1 +1,0 @@
-POST http://127.0.0.1:8080/chat  | UI http://127.0.0.1:8080/  | LLM: gemini → jarvisai:gpt-6.1-sol | /chat HP_URL: https://related-chair-salvaging.ngrok-free.dev | UI: http://127.0.0.1:8765

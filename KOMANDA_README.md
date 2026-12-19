@@ -4,19 +4,15 @@ Fakturasız xətt abunəçiləri üçün Azərbaycan dilində çat köməkçisi:
 
 ## İşə salma
 
-Python 3.10+ kifayətdir, **əlavə paket yoxdur** (yalnız standart kitabxana).
+Ən asan yol: `BASLAT.bat` (Windows), `./start.sh` (Mac/Linux) və ya `python run.py [--tunnel|--check]`.
+`run.py` bunları özü edir:
+- `.env` yoxdursa, yaradır;
+- köhnə serverlər 8080/8765 portlarını tutubsa, onları bağlayır;
+- hesab xidmətini və köməkçini başladır, `/health` cavab verənə qədər gözləyir;
+- `--tunnel` ilə HTTPS ünvanı açır və onu `submission/T16.txt` faylına yazır;
+- bir proses düşsə, xəbər verir.
 
-```sh
-cp .env.example .env          # açarları və HP_URL-i yazın
-python service.py             # (yalnız lokal məşq və çat interfeysi üçün)
-python app.py --host 0.0.0.0 --port 8080
-```
-
-- `POST /chat` — təşkilatçıların yoxladığı ünvan (4 sahə qəbul edir, `reply` + `source_ids` qaytarır).
-- `GET /` — çat interfeysi (lokal `service.py` ilə işləyir).
-- `GET /health` — vəziyyət və istifadə olunan modellər.
-- `python app.py --check-llm` — model mənbələrini real ölçülü sorğu ilə sınayır.
-- HTTPS: `3_INTERNETE_CIXAR.bat` (Cloudflare tunel).
+Əl ilə də işə salmaq olar: `python service.py` və `python app.py --port 8080`.
 
 ## Konfiqurasiya (.env)
 

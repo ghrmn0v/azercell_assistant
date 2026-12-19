@@ -1,3 +1,26 @@
+# T16 · AbsoluteDevs — Azercell abunəçi köməkçisi
+
+## Necə işə salmaq (1 dəqiqə)
+
+**Windows:** `BASLAT.bat` faylına iki dəfə klikləyin və rejimi seçin:
+1. **Yerli demo**: brauzerdə `http://127.0.0.1:8080/` özü açılır.
+2. **İnternetə çıxar**: təhvil üçün HTTPS ünvanı açılır, `submission/T16.txt` avtomatik yenilənir.
+3. **Yoxlama**: serveri qaldırır və 18 ictimai testi işlədir.
+
+**Mac / Linux:** `./start.sh` (internet üçün `./start.sh --tunnel`).
+**İstənilən sistem:** `python run.py` · `python run.py --tunnel` · `python run.py --check`
+
+Dayandırmaq üçün pəncərədə Ctrl+C basın və ya `DAYANDIR.bat` faylını işə salın.
+
+**İlk dəfə:** `.env` faylı `.env.example` əsasında avtomatik yaranır və Notepad-da açılır. Oraya `GEMINI_API_KEY=` açarını yazın (pulsuzdur, aistudio.google.com ünvanından alınır). Açar olmadan da işləyir, amma cavablar modelsiz, yalnız qaydalarla verilir.
+`.env` faylı heç vaxt git-ə düşmür.
+
+Tələblər: Python 3.9+ (əlavə paket lazım deyil). İnternet rejimi üçün `cloudflared` lazımdır: `winget install Cloudflare.cloudflared`.
+
+Ətraflı izah: [KOMANDA_README.md](KOMANDA_README.md).
+
+---
+
 # HackProp - Intelligence for a Connected World
 
 **19 dekabr 2026-cı il, ADA University**
@@ -52,5 +75,3 @@ Eyni tətbiq və sınaq skripti eyni hesab xidmətinə qoşulmalıdır. Lokal ü
 - [Bilik bazası](kb/read/HackProp_Bilik_Bazasi.pdf) üçün kb/jsonl/core.jsonl və kb/jsonl/policy.jsonl əsas mənbələrdir. Əlavə xidmətlər üçün kb/jsonl/optional.jsonl var. Hər sətir ayrıca UTF-8 JSON obyektidir. Eyni bölmələri kb/txt qovluğunda mətn formasında da tapa bilərsiniz.
 - [Texniki müqavilə](API.md) və [ətraflı təlimat](STARTER.md) öz tətbiqinizi inteqrasiya etməyə kömək edir. sample_chat.py yalnız bağlantı və mobil balans yoxlaması üçündür.
 - Şənbə günü saat 22:00-dək komandanızın adını və işlək /chat ünvanını göndərin. Təşkilatçılar tətbiqin nüsxəsini öz sistemlərində saxlamırlarsa, işlək ZIP nüsxəsini də qapalı kanalla təqdim edin. Məxfi açarları və giriş məlumatlarını çıxarın. Çərşənbə günü eyni versiyanı göstərin.
-# azercell_assistant
-# azercell_assistant

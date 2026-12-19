@@ -1,2 +1,24 @@
-
+# Açarlar və şəxsi ayarlar - HEÇ VAXT repoya düşməməlidir
 .env
+.env.txt
+.env.*
+!.env.example
+
+# Yerli verilənlər bazaları, loglar, test nəticələri
+*.sqlite3
+*.sqlite3-*
+*.log
+tunnel_url.txt
+tests_extra_netice.txt
+yoxlama_netice*.txt
+
+# Python
+__pycache__/
+*.pyc
+
+# Təhvil arxivi
+submission/*.zip
+
+# Yerli yoxlama çıxışları
+git_*.txt
+service.log
