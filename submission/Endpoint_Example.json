@@ -1,0 +1,12 @@
+{
+  "request_example": {
+    "session_id": "s_example",
+    "request_id": "r_example",
+    "message": "28 günlük 3 GB əlavə internet al.",
+    "account_token": "REPLACED_BY_EVALUATOR"
+  },
+  "response_example": {
+    "reply": "3 GB paketi 28 gün üçün 9 manatdır və avtomatik yenilənir. Mobil balansdan 6 manat, pulqabından 3 manat tutaraq paketi aktiv edim?",
+    "source_ids": ["NET-01", "HP-05", "HP-06"]
+  }
+}

@@ -1,0 +1,4 @@
+team=T01
+name=Example Team
+url=https://t01.example.org/chat
+build=T01.zip
