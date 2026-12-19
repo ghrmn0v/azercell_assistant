@@ -22,3 +22,12 @@ submission/*.zip
 # Yerli yoxlama çıxışları
 git_*.txt
 service.log
+
+# Portativ servislər (binarlar və verilənlər)
+tools/
+
+# Yerli servis çıxışları
+dump.rdb
+celery_*.txt
+testler.txt
+isci_yoxla.txt

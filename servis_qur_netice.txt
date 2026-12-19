@@ -1,0 +1,7 @@
+﻿=== portativ 12/19/2026 18:30:54 ===
+redis exe: True
+pg_ctl exe: True
+initdb:     ^"C^:^\Users^\User2^\Downloads^\HackProp^_komanda^\tools^\pg^\package^\native^\bin^\pg^_ctl^" -D ^"C^:^\Users^\User2^\Downloads^\HackProp^_komanda^\tools^\pgdata^" -l logfile start | 
+createdb: db yaradildi
+redis 6379: True | postgres 5432: True
+BITDI

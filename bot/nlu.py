@@ -11,6 +11,9 @@ import unicodedata
 _TR = str.maketrans("əğıöşüç", "egiosuc")
 
 
+CREDIT = [r"\bkredit", r"\bborc", r"\bnisy", r"\bavans", r"qabaqcadan (?:balans|pul)", r"borca (?:balans|pul|internet)"]
+
+
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).casefold().replace("\u0307", "")
     s = s.translate(_TR)

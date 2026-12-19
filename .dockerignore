@@ -1,0 +1,9 @@
+.env
+*.sqlite3*
+tools/
+submission/
+__pycache__/
+*.log
+.git/
+git_*.txt
+dump.rdb

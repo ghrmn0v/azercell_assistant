@@ -161,6 +161,28 @@ CATALOG_TARIFFS = [("DM-02", "DigiMax Həftəlik", 1, 7, 400, "*750*4*201#"), ("
                    ("PP-02", "Premium+ 100 GB", 100, 28, 9000, "*750*4*1100#")]
 
 
+# Tarif həyat dövrü: köhnə tariflər bilik bazasında qalır (OLD-01..07), yeni abunəçiyə təklif olunmur, mövcud
+# abunəçi istifadəni davam etdirir. Tarif mövcudluğu (available_for_new_users) abunəliyin aktivliyindən ayrıdır.
+TARIFF_LIFECYCLE = {t[0]: {"available_for_new_users": True, "is_active": True} for t in CATALOG_TARIFFS}
+LEGACY_TARIFFS = {  # açar söz (normallaşdırılmış) -> bilik bazası bölməsi
+    "supersen": "OLD-01", "premium": "OLD-04", "istesen": "OLD-05", "sade": "OLD-05", "gencol": "OLD-06",
+    "gencsim": "OLD-06", "azercellim": "OLD-01", "bolge": "OLD-07"}
+for _code in set(LEGACY_TARIFFS.values()):
+    TARIFF_LIFECYCLE[_code] = {"available_for_new_users": False, "is_active": True}
+
+
+def legacy_info(tariff):
+    """Abunəçinin cari tarifi köhnədirsə: (izah, mənbə). Yeni qoşulma bağlıdır, amma mövcud abunəlik davam edir."""
+    if not tariff or tariff in dict((t[0], t) for t in CATALOG_TARIFFS) or str(tariff).startswith("PP-"):
+        return None
+    norm = str(tariff).casefold().translate(str.maketrans("əğıöşüçi̇", "egiosuci ")).replace(" ", "").replace("-", "").replace("_", "")
+    src = next((v for k, v in LEGACY_TARIFFS.items() if k in norm), None)
+    if not src:
+        return None
+    return (f"Cari tarifiniz ({tariff}) yeni qoşulmaya bağlı köhnə tarifdir: siz ondan istifadəyə davam edə bilərsiniz, "
+            f"amma başqa tarifə keçsəniz, geri qayıtmaq mümkün olmayacaq.", src)
+
+
 def _per28(gb, days, q):
     k = 28 // days
     return gb * k, q * k
@@ -182,6 +204,10 @@ def recommend(need_gb, acct, days=28):
     rest = max(0, round(need_gb - cur_gb, 1))
     lines, src, buy = [], [], None
     per = f"{days} gün" if days != 28 else "28 gün"
+    leg = legacy_info(acct.get("tariff"))
+    if leg:
+        lines.append(leg[0])
+        src.append(leg[1])
     head = f"{per} üçün təxminən {need_gb:g} GB lazımdır."
     if cur:
         head += (f" {cur[1]} tarifinizdə {cur_gb:g} GB var" + (" (dövr başlanğıcına görə qalıq az ola bilər)" if days < 28 else "")
@@ -213,7 +239,7 @@ def recommend(need_gb, acct, days=28):
                 buy = combo[0][0]
             alt = min((i for i in items if i[2] >= rest and i[2] > gb and i[3] <= q + 300), key=lambda i: i[3], default=None)
             if alt:
-                lines.append(f"Diqqət: cəmi {azn(alt[3] - q)} artıq ödəsəniz, {alt[1]} paketi {alt[2]:g} GB verir ({azn(alt[3])}, {alt[4]}).")
+                lines.append(f"Diqqət: cəmi {azn(alt[3] - q)} artıq ödəyib tək {alt[1]} paketi ilə {alt[2]:g} GB ala bilərsiniz ({azn(alt[3])}, {alt[4]}).")
                 src.append(alt[0])
     if rest <= 0 and cur:
         lines.append("Yəni əlavə paket almağa ehtiyac yoxdur. Ehtiyat istəsəniz, ən ucuz yol Həftəlik 2 GB paketidir "
@@ -226,8 +252,18 @@ def recommend(need_gb, acct, days=28):
         lines.append(f"Alternativ: {t[1]} tarifinə keçmək, {per} üçün {azn(q)}"
                      + f". Tarif keçidini bu çatda edə bilmirəm, kod: {t[5]}; keçiddə köhnə bonuslar silinir.")
         src += [t[0], "TAR-02"]
+    if not buy and rest > 0:
+        # ən sərfəli yol çatda alınmır: çatda alına bilən 3 paketdən ən uyğununu da təklif edək
+        chat = [(pid, PACKS[pid]) for pid in ("NET-09", "NET-01", "NET-02")]
+        cover = [(pid, p) for pid, p in chat if _per(p[0], p[1], p[2], days)[0] >= rest]
+        pick = min(cover, key=lambda x: _per(x[1][0], x[1][1], x[1][2], days)[1]) if cover else \
+            max(chat, key=lambda x: _per(x[1][0], x[1][1], x[1][2], days)[0])
+        g, q, k = _per(pick[1][0], pick[1][1], pick[1][2], days)
+        how = f"{k} həftə" if pick[1][1] == 7 and k > 1 else f"{pick[1][1]} gün"
+        lines.append(f"Çatda elə indi aktivləşdirə biləcəyim variant: {pick[1][3]} paketi ({how}, {g:g} GB, {azn(q)})"
+                     + ("." if g >= rest else f"; bu, ehtiyacın hamısını ödəmir, qalanı üçün yuxarıdakı kodu yığa bilərsiniz."))
+        src.append(pick[0])
+        buy = pick[0]
     if buy:
         lines.append(f"{PACKS[buy][3]} paketini elə buradan aktivləşdirə bilərəm. Təklif hazırlayım?")
-    elif rest > 0:
-        lines.append("Bu paketləri çatda aktivləşdirə bilmirəm, yuxarıdakı kodla özünüz qoşula bilərsiniz.")
     return head + "\n" + "\n".join(lines), list(dict.fromkeys(src)), buy

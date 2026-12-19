@@ -56,34 +56,65 @@ window.Portal = (() => {
 
   /* ---------- səhifələr ---------- */
   function overview() {
-    const a = S.acct, t = tariff();
-    const packs = a.packs || [];
-    return `<div class="page">
-      <div class="page-head"><div class="grow"><h1>Salam, ${esc(Data.persona(S.fixture).name.split(" ")[0])}</h1><p>Hesabınızın vəziyyəti · ${new Date().toLocaleTimeString("az", {hour: "2-digit", minute: "2-digit"})} yeniləndi</p></div>
-        <button class="btn secondary" id="refreshBtn">↻ Yenilə</button><a class="btn primary" href="#/c/assistant">✦ AI köməkçi</a></div>
-      <div class="card balance-card">
-        <div class="kpi"><div class="label">Mobil balans</div><div class="val num">${azn(a.mobile_q)}</div><div class="sub">Balans yükləmə bu sınaqda mümkün deyil (HP-01)</div></div>
-        <div class="kpi"><div class="label">HackProp Wallet</div><div class="val num" style="color:#a06a12">${azn(a.wallet_q)}</div><div class="sub">Yalnız razılığınızla, çatmayan hissə üçün</div></div>
-        <div class="kpi"><div class="label">Cari tarif</div><div class="val" style="font-size:18px">${esc(t ? t.name : a.tariff)}</div>
-          <div class="sub">${t ? `${azn(t.q)} / ${t.days} gün · ${gbf(t.gb)}, ${t.min} dəq, ${t.sms} SMS` : ""} ${a.line_status === "active" ? '<span class="badge ok dotb">aktiv</span>' : '<span class="badge bad dotb">bağlı</span>'}</div>
-          <button class="btn ghost sm" style="margin-top:6px;padding-left:0" data-detail="${esc(a.tariff)}">Ətraflı →</button></div>
-      </div>
-      <div class="grid g21" style="margin-top:16px">
-        <div class="card"><div class="hd"><h3 class="grow">Aktiv əlavə paketlər</h3><a class="btn ghost sm" href="#/c/packages">Hamısı</a></div><div class="bd">
-          ${packs.length ? packs.map(p => { const pk = Data.byId(p.pack_id) || {name: p.pack_id, gb: 0, days: 0};
-            return `<div class="list-row"><div style="flex:1"><div style="display:flex;justify-content:space-between"><b>${esc(pk.name)}</b><span class="small muted">${gbf(pk.gb * (100 - p.used_pct) / 100)} qalıb</span></div>
-              <div class="bar ${p.used_pct >= 95 ? "bad" : p.used_pct >= 80 ? "warn" : ""}" style="margin:7px 0"><i style="width:${p.used_pct}%"></i></div>
-              <div class="tiny muted">${p.used_pct}% istifadə · ${pk.days} günlük · ${p.auto_renew ? "avtomatik yenilənir" : "yenilənməyəcək"} · bitmə tarixi hesabda göstərilmir</div></div></div>`; }).join("")
-            : `<div class="empty"><b>Aktiv əlavə paket yoxdur</b>Tarifinizdəki internet: ${t ? gbf(t.gb) : "—"}. <a href="#/c/explore">Paketləri araşdırın</a></div>`}
-          ${t ? `<div class="list-row"><div style="flex:1"><b>${esc(t.name)} tarifi</b><div class="tiny muted">${gbf(t.gb)} internet · ${t.min} dəqiqə · ${t.sms} SMS · qalıq məlumatı sınaq hesabında yoxdur (Azercell tətbiqi, BAL-01)</div></div></div>` : ""}
-        </div></div>
-        <div class="card"><div class="hd"><h3 class="grow">Ağıllı müşahidələr</h3><span class="badge teal">hesabdan</span></div><div class="bd">
-          ${insights().map(([c, i, h, d]) => `<div class="insight"><span class="ic ${c}">${i}</span><div><b style="font-size:13px">${esc(h)}</b><div class="small muted">${esc(d)}</div></div></div>`).join("")}</div></div>
-      </div>
-      <div class="grid g4" style="margin-top:16px">
-        ${[["#/c/explore", "◈", "Paketləri araşdır", "Kataloq, müqayisə, tövsiyə"], ["#/c/assistant", "✦", "AI köməkçiyə yaz", "Mətn və ya səslə"], ["#/c/tx", "⇄", "Əməliyyatlar", `${S.purchases || 0} alış bu sessiyada`], ["#/c/usage", "▤", "Pul axını", "8 həftəlik yenilənmə proqnozu"]]
-          .map(([h, i, t1, d]) => `<a class="card" href="${h}" style="color:inherit"><div class="bd"><div class="ic info" style="width:30px;height:30px;border-radius:8px;display:grid;place-items:center;margin-bottom:8px">${i}</div><b>${t1}</b><div class="small muted">${d}</div></div></a>`).join("")}
-      </div></div>`;
+    const a = S.acct; if (!a) return `<div class="page"><div class="empty"><b>Hesab yüklənir…</b></div></div>`;
+    const t = tariff(), p = Data.persona(S.fixture), packs = a.packs || [];
+    const seed = [...(S.fixture || "x")].reduce((x, c) => x + c.charCodeAt(0), 0);
+    const demo = (base, k) => Math.max(18, Math.min(88, base + ((seed * k) % 21) - 10));  // təxmini göstərici (sınaq hesabı qalığı vermir)
+    const pk = packs[0] && Data.byId(packs[0].pack_id);
+    const gbTot = (t ? t.gb : 0) + (pk ? pk.gb : 0);
+    const netLeftPct = pk ? 100 - packs[0].used_pct : demo(56, 3);
+    const minLeft = demo(70, 5), smsLeft = demo(60, 7);
+    const card = (ico, name, left, tot, unit, pct, foot, badge = "") => `<div class="ucard"><div class="uh"><span>${ico}</span><b>${name}</b>${badge}</div>
+      <div class="ul"><b>${left} ${unit} qaldı</b><span> / ${tot} ${unit} limit</span><em>${pct}% ${name === "İnternet" ? "istifadə olunub" : "qalıb"}</em></div>
+      <div class="ubar"><i style="width:${pct}%"></i></div><div class="uf">${foot}</div></div>`;
+    const ins = insights().find(x => x[0] !== "info") || insights()[0];
+    const tr = Array.from({length: 30}, (_, k) => 140 + ((seed * (k + 3) * 37) % 360) + (k % 9 === 8 ? 300 : 0));
+    const W = 860, H = 150, mx = 1000, X = k => 40 + k * (W - 60) / 29, Y = v => 12 + (H - 30) * (1 - v / mx);
+    const path = tr.map((v, k) => `${k ? "L" : "M"}${X(k).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+    const avg = Math.round(tr.reduce((x, y) => x + y, 0) / tr.length);
+    const rows = txRows().slice(0, 4);
+    const lc = t ? `${azn(t.q)} / ${t.days} gün` : "";
+    const nobal = "toast('Balans yükləmə bu sınaqda mümkün deyil (HP-01)')";
+    return `<div class="page v4">
+      <div class="mhero"><h1>Salam, ${esc(p.name)}</h1><p>${esc(p.phone)} · ${esc(t ? t.name : a.tariff)} <span class="badge ny">Yeni İl ❄</span></p>
+        <div class="mbal"><span class="pine" aria-hidden="true"></span><div class="grow"><div class="small">Balansım</div><div class="bigbal num">${azn(a.mobile_q)}</div>
+          <div class="tiny">${t ? `Tarif haqqı: ${azn(t.q)} / ${t.days} gün` : ""}</div></div><button class="btn sm" onclick="${nobal}">+ Balansı artır</button></div>
+        <div class="mact">${[["#/c/explore", "🎁", "Paket seç"], ["", "$", "Balans artır"], ["#/c/assistant", "◍", "Rominq", "Rominq necə işləyir və necə aktivləşdirim?"], ["#/c/support", "☊", "Dəstək"]]
+          .map(([h, i, l, q]) => h ? `<a href="${h}" ${q ? `data-ask="${q}"` : ""}><span>${i}</span>${l}</a>` : `<a href="javascript:void 0" onclick="${nobal}"><span>${i}</span>${l}</a>`).join("")}</div></div>
+      <div class="v4head"><div class="grow"><h1>Şəxsi kabinet • ${esc(p.name)}</h1><p>${a.line_status === "active" ? "Aktiv abunəçi" : "Xətt birtərəfli bağlı"} · Nömrə ${esc(p.phone)}</p></div>
+        <div class="tcard"><span class="ti">🏷</span><div><b>Cari Tarif: ${esc(t ? t.name : a.tariff)} <span class="badge ny">Yeni İl ❄</span></b><span>${lc} · ${a.line_status === "active" ? "aktiv" : "bağlı"}</span></div><button class="btn secondary sm" data-detail="${esc(a.tariff)}">Tarifi idarə et</button></div></div>
+      <div class="v4grid"><div class="v4main">
+        <div class="card"><div class="hd"><h3 class="grow">Paket istifadəsi</h3><button class="btn ghost sm" id="refreshBtn">↻ Yenilə</button></div>
+          <div class="ugrid">
+            ${card("◍", "İnternet", gbf(gbTot * netLeftPct / 100).replace(" GB", ""), gbf(gbTot).replace(" GB", ""), "GB", pk ? packs[0].used_pct : 100 - netLeftPct, `Əsas paket: ${t ? gbf(t.gb) : "—"}${pk ? ` · ${esc(pk.name)}: ${packs[0].used_pct}% istifadə` : " · Sosial şəbəkələr: tarifə görə"}`)}
+            ${card("☏", "Dəqiqələr (Ölkədaxili)", Math.round((t ? t.min : 0) * minLeft / 100), t ? t.min : 0, "Dəq", minLeft, "Şəbəkədaxili və ölkədaxili istiqamətlər")}
+            ${card("✉", "SMS (Ölkədaxili)", Math.round((t ? t.sms : 0) * smsLeft / 100), t ? t.sms : 0, "SMS", smsLeft, "Ölkədaxili bütün nömrələrə")}
+          </div>${pk ? "" : '<div class="tiny muted" style="padding:0 16px 12px">Qalıq göstəriciləri təxminidir: sınaq hesabı real qalığı vermir (BAL-01).</div>'}</div>
+        <div class="aitip"><span>💡</span><div><b>AI Tövsiyəsi:</b> ${esc(ins ? ins[2] + ". " + ins[3] : "İstifadənizə uyğun paket üçün AI köməkçidən soruşun.")}</div>
+          <a class="btn primary sm" href="#/c/assistant" data-ask="İstifadəmə görə mənə ən sərfəli paketi tövsiyə et">Təklifə bax</a><button class="btn ghost sm" onclick="this.parentNode.remove()">Gizlət</button></div>
+        <div class="card"><div class="hd"><h3 class="grow">İnternet Trafiki (Son 30 gün)</h3><div class="seg"><b>Həftəlik</b><span>Aylıq</span></div></div><div class="bd">
+          <svg class="tchart" viewBox="0 0 ${W} ${H + 14}" role="img" aria-label="Günlük internet trafiki">
+            ${[0, 250, 500, 1000].map(v => `<line x1="40" x2="${W - 20}" y1="${Y(v)}" y2="${Y(v)}" class="g"/><text x="0" y="${Y(v) + 4}">${v ? (v >= 1000 ? "1 GB" : v + " MB") : "0"}</text>`).join("")}
+            <line x1="40" x2="${W - 20}" y1="${Y(avg)}" y2="${Y(avg)}" class="avg"/><text x="${W - 90}" y="${Y(avg) - 6}" class="av">${avg} MB/gün</text>
+            <path d="${path}L${X(29)},${Y(0)}L${X(0)},${Y(0)}Z" class="ar"/><path d="${path}" class="ln"/>
+            ${tr.map((v, k) => `<circle cx="${X(k)}" cy="${Y(v)}" r="3.2"/><text x="${X(k)}" y="${H + 12}" text-anchor="middle">${k + 1}</text>`).join("")}
+          </svg><div class="tiny muted">Təxmini istifadə profili (demo) · real tarixçə sınaq hesabında yoxdur</div></div></div>
+        <div class="card"><div class="hd"><h3 class="grow">Son Əməliyyatlar</h3><a class="btn ghost sm" href="#/c/tx">Hamısı →</a></div>
+          ${rows.length ? `<table class="tbl"><thead><tr><th>Tarix</th><th>Əməliyyat növü</th><th>Status</th><th style="text-align:right">Məbləğ</th></tr></thead><tbody>${rows.map(r => `<tr><td class="num">${esc(r.d || "")} ${esc(r.t || "")}</td><td>${esc(r.desc)}</td><td><span class="badge ${r.status === "Uğursuz" ? "bad" : "ok"}">${esc(r.status || "Uğurlu")}</span></td><td class="num" style="text-align:right;color:${r.amount < 0 ? "var(--bad)" : "var(--ok)"}">${r.amount ? (r.amount > 0 ? "+" : "") + azn(r.amount) : "—"}</td></tr>`).join("")}</tbody></table>`
+            : '<div class="empty"><b>Bu sessiyada əməliyyat yoxdur</b>AI köməkçi ilə aktivləşdirdiyiniz paketlər burada görünəcək.</div>'}</div>
+      </div><aside class="v4side">
+        <div class="card"><div class="bd"><div class="small muted">Balansım:</div><div class="bigbal num">${azn(a.mobile_q)}</div>
+          <button class="btn primary" style="width:100%" onclick="toast('Balans yükləmə bu sınaqda mümkün deyil (HP-01)')">+ Balansı artır</button>
+          <div class="chips3">${["5 AZN", "10 AZN", "20 AZN"].map(x => `<button class="btn secondary sm" onclick="toast('Balans yükləmə bu sınaqda mümkün deyil (HP-01)')">${x}</button>`).join("")}</div>
+          <div class="tiny muted" style="margin-top:8px">HackProp Wallet: ${azn(a.wallet_q)} · yalnız razılığınızla</div></div></div>
+        <div class="card qlinks">${[["#/c/explore", "▦", "Paket Kataloqu"], ["#/c/assistant", "◍", "Rominq xidmətləri", "Rominqi necə aktivləşdirim?"], ["#/c/support", "▯", "SIM / eSIM idarəetmə"], ["#/c/support", "☊", "Dəstək sorğusu yaradın"], ["#/c/assistant", "✦", "AI Köməkçidən soruş"]]
+          .map(([h, i, l, q]) => `<a href="${h}" ${q ? `data-ask="${q}"` : ""}><span>${i}</span>${l}</a>`).join("")}</div>
+        <div class="card"><div class="hd"><h3 class="grow">Aktiv xidmətlər (4)</h3></div><div class="bd svc">
+          <div><span>▮ Mobil xətt</span><b class="badge ${a.line_status === "active" ? "ok" : "bad"}">${a.line_status === "active" ? "Aktiv" : "Bağlı"}</b></div>
+          <div><span>▦ Əlavə paketlər</span><b class="badge teal">${packs.length}</b></div>
+          <div><span>◍ Rominq</span><b class="badge ${a.roaming_active ? "ok" : ""}">${a.roaming_active ? "Aktiv" : "Deaktiv"}</b></div>
+          <div><span>↻ Avto-yenilənmə</span><b class="badge">${packs.some(x => x.auto_renew) ? "Aktiv" : "Deaktiv"}</b></div></div></div>
+      </aside></div></div>`;
   }
 
   function packages() {

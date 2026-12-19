@@ -135,8 +135,16 @@ def _open(url, headers, body, timeout=None):
 
 
 def _post_json(url, headers, body):
-    with _open(url, headers, body) as r:
-        return json.loads(r.read().decode("utf-8"))
+    """Model çağırışı açıq saxlanan bağlantı ilə (hər dəfə yeni TLS olmasın)."""
+    from . import keepalive
+    h = {"User-Agent": UA, "Accept": "application/json", "Content-Type": "application/json", **headers}
+    try:
+        code, data = keepalive.request("POST", url, h, json.dumps(body).encode("utf-8"), TIMEOUT, limit=4_000_000)
+    except OSError as e:
+        raise urllib.error.URLError(e) from None
+    if code >= 400:
+        raise LLMError(code, (data[:1500].decode("utf-8", "ignore") or str(code))[:600])
+    return json.loads(data.decode("utf-8"))
 
 
 GEMINI_REASONING = os.getenv("GEMINI_REASONING", "none")  # Gemini "düşünmə"si: none/minimal/low
@@ -156,6 +164,11 @@ def _chat(b, system, user):
             raise
         body.pop("reasoning_effort")  # model bu parametri qəbul etmir
         data = _post_json(b["base"] + "/chat/completions", {"Authorization": "Bearer " + b["key"]}, body)
+    u = data.get("usage") or {}
+    if u:
+        from .platform import metrics
+        metrics.inc("llm.tokens.prompt", int(u.get("prompt_tokens") or 0))
+        metrics.inc("llm.tokens.completion", int(u.get("completion_tokens") or 0))
     return data["choices"][0]["message"]["content"]
 
 
@@ -221,22 +234,37 @@ def call(b, system, user):
 LAST_ERROR = {}
 
 
-def complete(system, user):
+def route(task):
+    """Model marşrutu: tapşırıq növünə görə mənbə sırası. .env: LLM_ROUTE_<TASK>=gemini (məs. LLM_ROUTE_POLISH).
+    Təyin olunmayıbsa ümumi sıra (ən sürətli əvvəl). Bütün model adları bir yerdə: _backends()."""
+    pref = os.getenv(f"LLM_ROUTE_{(task or '').upper()}", "").strip().lower() if task else ""
+    if not pref:
+        return BACKENDS
+    first = [b for b in BACKENDS if b["name"].lower().startswith(pref)]
+    return first + [b for b in BACKENDS if b not in first]
+
+
+def complete(system, user, task=None):
     """İlk işləyən mənbənin cavabı; hamısı xəta versə, son xətanı qaldırır."""
     global MODEL, PROVIDER
+    from .platform import metrics
     last = LLMError(0, "mənbə yoxdur")
     now = time.monotonic()
-    for b in BACKENDS:
+    for b in route(task):
         if now < b["until"]:
             continue
+        t0 = time.monotonic()
         try:
             out = call(b, system, user)
             b["fails"] = 0
             MODEL, PROVIDER = b["model"], b["name"]
+            metrics.observe(f"llm.{b['name']}.{task or 'chat'}", (time.monotonic() - t0) * 1000)
+            metrics.inc(f"llm.calls.{b['name']}")
             return out
         except (LLMError, urllib.error.URLError, OSError, KeyError, ValueError, TimeoutError) as e:
             last = e if isinstance(e, LLMError) else LLMError(0, f"{type(e).__name__}: {e}")
             b["fails"] += 1
+            metrics.inc(f"llm.errors.{b['name']}")
             print(f"[LLM] {b['name']}: {str(last)[:300]} ({time.monotonic() - now:.1f} san)", flush=True)
             LAST_ERROR[b["name"]] = f"{time.strftime('%H:%M:%S')} {str(last)[:220]}"
             # 4xx (model yoxdur, açar səhvdir) uzun müddət, 5xx qısa müddət kənarda saxlanır
@@ -310,10 +338,10 @@ def selftest(full_system=None, full_user=None):
     return any_ok, "\n".join(lines)
 
 
-def ask_json(system: str, user: str):
+def ask_json(system: str, user: str, task=None):
     """JSON cavab və ya None (bütün mənbələr xəta verdi)."""
     try:
-        raw = complete(system, user)
+        raw = complete(system, user, task)
     except Exception:  # noqa: BLE001
         return None
     m = re.search(r"\{.*\}", raw or "", re.S)

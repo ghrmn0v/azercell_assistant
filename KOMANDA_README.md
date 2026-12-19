@@ -14,6 +14,10 @@ Fakturasız xətt abunəçiləri üçün Azərbaycan dilində çat köməkçisi:
 
 Əl ilə də işə salmaq olar: `python service.py` və `python app.py --port 8080`.
 
+## Platforma arxitekturası
+
+Audit jurnalı, hadisələr və outbox, prioritet növbələri, keş, monitorinq (`/metrics`) və testlər üçün: [ARXITEKTURA.md](ARXITEKTURA.md). Testlər: `python tests_platform.py`.
+
 ## Konfiqurasiya (.env)
 
 | Dəyişən | Mənası |

@@ -12,7 +12,8 @@ from pathlib import Path
 from bot import envload  # noqa: F401  .env -> HP_URL, açar
 from hp_client import BASE, request
 from bot.assistant import Assistant
-from bot import llm
+from bot import llm, voice, platform, events
+import base64
 import ui_api
 
 WEB = Path(__file__).resolve().parent / "web" / "index.html"
@@ -56,9 +57,22 @@ def make_handler(bot, ui_enabled, ui_bot=None):
             self.end_headers()
 
         def do_GET(self):
+            if self.path.split("?")[0].rstrip("/") == "/chat":  # brauzerdə açılanda 404 əvəzinə izah; cavab yalnız POST ilə
+                return self.send_json(200, {"ok": True, "endpoint": "POST /chat",
+                                            "body": {"session_id": "...", "request_id": "...", "message": "...", "account_token": "..."},
+                                            "returns": {"reply": "...", "source_ids": []}})
             if self.path in ("/health", "/healthz"):
                 return self.send_json(200, {"ok": True, "llm": llm.enabled(), "sources": llm.describe(), "last_used": llm.PROVIDER,
-                                            "last_errors": llm.LAST_ERROR})
+                                            "last_errors": llm.LAST_ERROR, "voice": voice.describe(), "platform": platform.health()})
+            if self.path == "/metrics":  # monitorinq: gecikmə, xəta, keş, növbə, model; sir yoxdur
+                return self.send_json(200, {**platform.metrics.snapshot(), "queue": platform.worker.qsize(),
+                                            "platform": platform.health()})
+            if ui_enabled and self.path == "/ui/analytics":
+                return self.send_json(200, platform.analytics_rollup())
+            if ui_enabled and self.path.startswith("/ui/audit"):  # əməkdaş üçün izlənəbilənlik (sirlər gizlədilib)
+                from urllib.parse import parse_qs, urlsplit
+                cid = (parse_qs(urlsplit(self.path).query).get("sid") or [None])[0]
+                return self.send_json(200, platform.audit_query(cid, 100))
             path = self.path.split("?")[0]
             if ui_enabled and (path in ("/", "/index.html") or path.startswith(("/js/", "/css/"))):
                 rel = "index.html" if path in ("/", "/index.html") else path.lstrip("/")
@@ -81,6 +95,10 @@ def make_handler(bot, ui_enabled, ui_bot=None):
                 from urllib.parse import parse_qs, urlsplit
                 sid = (parse_qs(urlsplit(self.path).query).get("sid") or [""])[0]
                 return self.send_json(200, ui_api.session_info(ui_bot, sid))
+            if ui_enabled and path == "/ui/queue":
+                from urllib.parse import parse_qs, urlsplit
+                sid = (parse_qs(urlsplit(self.path).query).get("sid") or [""])[0]
+                return self.send_json(200, ui_api.queue_status(ui_bot, sid))
             self.send_json(404, {"error": "not_found"})
 
         def do_POST(self):
@@ -91,16 +109,46 @@ def make_handler(bot, ui_enabled, ui_bot=None):
             if self.path == "/chat":
                 if not isinstance(msg, dict) or not all(isinstance(msg.get(k), str) and msg[k].strip() for k in FIELDS):
                     return self.send_json(400, {"error": "bad_body"})
-                return self.send_json(200, bot.answer({k: msg[k] for k in FIELDS}))
+                t0 = time.monotonic()
+                out = bot.answer({k: msg[k] for k in FIELDS})
+                platform.metrics.observe("api./chat", (time.monotonic() - t0) * 1000)
+                platform.metrics.inc("api./chat")
+                return self.send_json(200, out)
+            if ui_enabled and self.path in ("/ui/send", "/ui/stt", "/ui/tts"):
+                ip = self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For", "").split(",")[0] or self.client_address[0]
+                lim = 40 if self.path == "/ui/send" else 20
+                if platform.rate_limited(f"{self.path}:{ip}", limit=lim, window=60):  # yalnız interfeys; /chat-ə tətbiq olunmur
+                    return self.send_json(429, {"error": "rate_limited", "retry_after_s": 60})
             if self.path == "/ui/send" and ui_enabled:
                 return self.ui_send(msg)
             if self.path == "/ui/stt" and ui_enabled:
-                text, err = llm.transcribe(str(msg.get("audio", "")), str(msg.get("mime", "audio/wav")))
-                return self.send_json(200 if text is not None else 503, {"text": text or "", "error": err})
+                b64, mime = str(msg.get("audio", "")), str(msg.get("mime", "audio/wav"))
+                text, err, via = None, None, None
+                if voice.enabled():
+                    try:
+                        text, err = voice.stt(base64.b64decode(b64), mime)
+                        via = "elevenlabs"
+                    except (ValueError, TypeError):
+                        text, err = None, "bad_audio"
+                if text is None:  # ElevenLabs yoxdur və ya alınmadı -> Gemini
+                    text, err = llm.transcribe(b64, mime)
+                    via = "gemini"
+                return self.send_json(200 if text is not None else 503, {"text": text or "", "error": err, "via": via})
+            if self.path == "/ui/tts" and ui_enabled:
+                audio, err = voice.tts(str(msg.get("text", ""))[:2000])
+                if audio is None:
+                    return self.send_json(503, {"error": err})
+                return self.send_json(200, {"audio": base64.b64encode(audio).decode("ascii"), "mime": "audio/mpeg"})
             if self.path == "/ui/session" and ui_enabled:
                 return self.send_json(*ui_api.new_session(ui_bot, msg))
             if self.path == "/ui/copilot" and ui_enabled:
                 return self.send_json(*ui_api.copilot(ui_bot, msg))
+            if self.path == "/ui/customer" and ui_enabled:
+                return self.send_json(*ui_api.customer_message(ui_bot, msg))
+            if self.path == "/ui/handoff" and ui_enabled:
+                return self.send_json(*ui_api.handoff(ui_bot, msg))
+            if self.path == "/ui/queue/next" and ui_enabled:
+                return self.send_json(*ui_api.queue_next(ui_bot, msg))
             if self.path == "/ui/ticket" and ui_enabled:
                 return self.send_json(*ui_api.ticket(ui_bot, msg))
             if self.path == "/ui/agent" and ui_enabled:
@@ -203,6 +251,32 @@ def main():
     except OSError:
         raise SystemExit(f"XƏTA: {a.port} portu artıq istifadə olunur. Köhnə server hələ işləyir: "
                          f"bütün köhnə python terminallarını bağlayın (VS Code-da zibil qutusu işarəsi) və yenidən başladın.")
+    def warm():
+        """Bağlantıları qabaqcadan açıb isti saxlayır: ilk sorğu da sürətli olsun (TLS əl sıxışması gözlənməsin)."""
+        import threading
+        from bot import keepalive
+
+        def loop():
+            while True:
+                try:
+                    if bot.base.startswith("https://"):
+                        keepalive.request("GET", bot.base + "/account", {"ngrok-skip-browser-warning": "1",
+                                          "User-Agent": "hackprop-assistant/1.0", "Accept": "application/json"}, None, 8)
+                except OSError:
+                    pass
+                gk = os.getenv("GEMINI_API_KEY", "")
+                if gk:
+                    try:
+                        keepalive.request("GET", "https://generativelanguage.googleapis.com/v1beta/openai/models",
+                                          {"Authorization": "Bearer " + gk, "User-Agent": "hackprop-assistant/1.0"}, None, 8,
+                                          limit=2_000_000)
+                    except OSError:
+                        pass
+                time.sleep(40)
+        threading.Thread(target=loop, daemon=True).start()
+
+    events.start()  # fon işçisi + outbox-da qalan hadisələrin yenidən paylanması
+    warm()
     with srv_obj as srv:
         print(f"POST http://{a.host}:{srv.server_port}/chat  | UI http://{a.host}:{srv.server_port}/  | "
               f"LLM: {llm.describe() if llm.enabled() else 'söndürülüb (qaydalar)'} | /chat HP_URL: {bot.base} | UI: {ui_bot.base}", flush=True)

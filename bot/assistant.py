@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from hp_client import BASE, account, activate
-from . import engine, llm, nlu
+from . import engine, llm, nlu, platform, events  # noqa: F401  (events: istehlakçılar qeydiyyatı)
 from .engine import PACKS, azn
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +66,17 @@ class KB:
                                    for k, r in self.rows.items() if self.scope[k] != 'optional')
 
     def search(self, q, k=3, scopes=None):
+        """RAG (BM25) + keş: bilik bazası sabit olduğundan eyni sorğunun nəticəsi təkrar hesablanmır.
+        KnowledgeUpdated hadisəsi "kb" keşini etibarsız edir."""
+        key = (q, k, tuple(sorted(scopes)) if scopes else None)
+        hit = platform.cache.get("kb", key)
+        if hit is not None:
+            return hit
+        res = self._search(q, k, scopes)
+        platform.cache.set("kb", key, res)
+        return res
+
+    def _search(self, q, k=3, scopes=None):
         query = set(_tok(q))
         res = []
         for sid, doc in self.docs.items():
@@ -127,32 +138,70 @@ class Assistant:
                 return cached
             state = self.store.load(sid)
             before = (state.get("pending") or {}).get("quote_request_id")
+            seen = {id(e) for e in state.get("events", [])}
+            t_turn = time.monotonic()
             try:
+                t0 = time.monotonic()
                 out = self.respond(turn, state)
-                out = self.polish(turn["message"], state, out)
+                t1 = time.monotonic()
+                out = self.polish_budget(turn["message"], state, out, spent=t1 - t0)
+                t2 = time.monotonic()
+                print(f"[T] cavab={int((t1 - t0) * 1000)}ms təbiiləşdirmə={int((t2 - t1) * 1000)}ms", flush=True)
             except Exception:  # heç vaxt 500 qaytarmırıq
                 out = reply("Bağışlayın, texniki problem yarandı və heç bir ödəniş edilmədi. Bir az sonra yenidən "
                             "yazın və ya 24/7 onlayn dəstəyə müraciət edin.", ["SUP-01"])
             out = {"reply": out["reply"], "source_ids": [s for s in out["source_ids"] if s in self.kb.rows]}
             p_after = state.get("pending") or {}
             if p_after.get("quote_request_id") and p_after.get("quote_request_id") != before:
+                try:
+                    platform.emit("QuoteCreated", {"session_id": sid, "quote_request_id": p_after["quote_request_id"],
+                                  "pack_id": p_after["pack_id"], "price_q": PACKS[p_after["pack_id"]][2],
+                                  "mobile_q": p_after["mobile_q"], "wallet_q": p_after["wallet_q"]},
+                                  event_id=f"quote:{p_after['quote_request_id']}")
+                except Exception:  # noqa: BLE001
+                    platform.metrics.inc("events.emit_error")
                 ev(state, "quote", f"Təklif: {PACKS[p_after['pack_id']][3]}, mobil {azn(p_after['mobile_q'])} + "
                                    f"pulqabı {azn(p_after['wallet_q'])} (hesab versiyası {p_after['version']}). Razılıq gözlənilir.")
             elif before and not p_after:
                 if not any(e["kind"] in ("paid", "recovered", "unknown", "rejected") and e.get("rid") == rid
                            for e in state.get("events", [])):
                     ev(state, "cancel", "Təklif qüvvədən düşdü, pul tutulmadı.")
+            self._emit_domain(sid, rid, [e for e in state.get("events", []) if id(e) not in seen])
+            ms = (time.monotonic() - t_turn) * 1000
+            platform.metrics.observe("turn", ms)
+            platform.audit("chat.turn", "customer", sid, correlation_id=sid, request_id=rid, latency_ms=int(ms),
+                           sources=out["source_ids"], reply_chars=len(out["reply"]))
+            platform.task("hp.archive_message", sid, rid, "user", turn["message"][:2000], priority="low")
+            platform.task("hp.archive_message", sid, rid, "assistant", out["reply"][:4000], priority="low")
             if turn["account_token"] in out["reply"]:
                 out["reply"] = out["reply"].replace(turn["account_token"], "***")
             state["history"] = (state.get("history", []) + [["user", turn["message"][:500]], ["bot", out["reply"][:600]]])[-10:]
             self.store.save(sid, rid, state, out)
             return out
 
+    @staticmethod
+    def _emit_domain(sid, rid, new_events):
+        """Kodun öz qərarlarından domen hadisələri (outbox). Alış hadisəsi yalnız hesab xidməti TƏSDİQLƏYƏNDƏN sonra."""
+        for e in new_events:
+            k = e.get("kind")
+            try:
+                if k == "paid" and e.get("receipt"):
+                    r = e["receipt"]
+                    platform.emit("PackageActivated", {"session_id": sid, "request_id": rid, **r}, event_id=f"paid:{r.get('receipt_id')}",
+                                  priority="high")
+                elif k == "rejected":
+                    platform.emit("ActivationFailed", {"session_id": sid, "request_id": rid, "pack_id": e.get("pack_id"),
+                                  "reason": e.get("text", "")[:120]}, event_id=f"rej:{sid}:{rid}", priority="high")
+                elif k == "cancel":
+                    platform.emit("QuoteCancelled", {"session_id": sid, "request_id": rid}, event_id=f"cancel:{sid}:{rid}")
+            except Exception:  # noqa: BLE001  hadisə sistemi heç vaxt abunəçi cavabını pozmamalıdır
+                platform.metrics.inc("events.emit_error")
+
     # --- əsas məntiq
     def respond(self, turn, state):
         msg = turn["message"]
         code, acct = account(turn, self.base)
-        if code != 200:
+        if code == 0 or code >= 500:  # yalnız şəbəkə/server xətasında təkrar; səhv token (4xx) təkrarlanmır
             code, acct = account(turn, self.base)
         if code != 200:
             return reply("Hesab məlumatlarını hazırda oxuya bilmədim, buna görə heç bir əməliyyat etmədim. "
@@ -166,6 +215,13 @@ class Assistant:
                          "zərər vermək təhlükəsi varsa, dərhal 112 nömrəsinə zəng edin. Yanınızda olan və ya etibar etdiyiniz "
                          "birinə indi xəbər verin, tək qalmayın. Mən mobil rabitə köməkçisiyəm və belə vəziyyətdə kifayət "
                          "qədər kömək edə bilmərəm, amma sizin üçün dəstək var."), _fixed=True)
+        if not pending and not (rule["pack_id"] or rule["gb"]) and nlu.has(rule["text"], *nlu.CREDIT):
+            # Kredit / borc balansı: bilik bazasında və hesab xidmətində məlumat yoxdur, uydurmuruq
+            state["pending"] = None
+            return dict(reply("Kredit və ya borc balansı xidməti haqqında təsdiqlənmiş məlumatım yoxdur: bilik bazasında bu xidmət "
+                              f"təsvir olunmayıb, sınaq hesabı da borc məlumatı vermir. Hesabınızda görünən: mobil balans {azn(acct.get('mobile_q', 0))}, "
+                              f"HackProp Wallet {azn(acct.get('wallet_q', 0))}. Kredit şərtləri və uyğunluq üçün 24/7 onlayn dəstəyə müraciət edin; "
+                              "istəsəniz sizi operatora yönləndirim.", ["HP-01", "SUP-01"]), _fixed=True)
         # Sürət üçün: qaydalar əmin olanda model çağırılmır. Model yalnız şablonu olmayan məlumat suallarında.
         ai, templ = None, None
         if pending and intent in ("info", "offtopic", "greeting") and llm.enabled():
@@ -262,7 +318,12 @@ class Assistant:
             period = int(float((ai or {}).get("period_days") or slots.get("days") or rule.get("days") or 28))
         except (TypeError, ValueError):
             period = 28
+        # model hər dəfə yenidən təxmin etməsin: abunəçi yeni istifadə məlumatı verməyibsə, əvvəlki hesab qalır
+        usage_words = re.search(r"\d|gündə|həftədə|ayda|video|film|oyun|işlədir|istifadə|GB|giqabayt|az |çox", msg, re.I)
+        if need > 0 and slots.get("need_gb") and not usage_words and period == slots.get("need_days", period):
+            need = float(slots["need_gb"])
         if intent == "info" and need > 0:
+            slots["need_gb"], slots["need_days"] = need, period
             txt, src, buy = engine.recommend(round(need, 1), acct, period)
             # modeldən yalnız hesablama cümləsi (tövsiyəni kod verir, ziddiyyət olmasın)
             first = re.split(r"(?<=[.!?])\s+", (ai.get("reply") or "").strip())[0]
@@ -491,14 +552,37 @@ class Assistant:
               "Abunəçiyə həmişə 'siz' deyə müraciət et. Abunəçi salam verməyibsə, salamla başlama. Bölmə kodlarını (SUP-01 kimi) yazma. Siyahı və başlıq işlətmə, 1-5 cümlə. "
               'Yalnız JSON qaytar: {"reply": "..."}')
 
+    _pool = None
+
+    def polish_budget(self, msg, state, out, spent=0.0):
+        """Təbiiləşdirmə vaxt həddi ilə: gecikərsə (POLISH_BUDGET san), kodun düzgün qaralaması göndərilir."""
+        if out.get("_ai") or out.get("_fixed") or not llm.enabled() or os.getenv("REWRITE", "1") == "0":
+            return self.polish(msg, state, out)
+        import concurrent.futures as cf
+        if Assistant._pool is None:
+            Assistant._pool = cf.ThreadPoolExecutor(max_workers=8)
+        fut = Assistant._pool.submit(self.polish, msg, state, dict(out))
+        try:
+            # ümumi server vaxtı ~2.4 san-ı keçməsin (kitabça: 3 san-a qədər tam sürət balı; tunel ~0.2 san)
+            budget = min(float(os.getenv("POLISH_BUDGET", "1.8")), max(0.25, float(os.getenv("TOTAL_BUDGET", "2.4")) - spent))
+            return fut.result(timeout=budget)
+        except cf.TimeoutError:
+            print("[T] təbiiləşdirmə gecikdi, qaralama göndərildi", flush=True)
+            return out
+        except Exception:  # noqa: BLE001
+            return out
+
     def polish(self, msg, state, out):
         """Model yazmayan bütün cavabları təbii dilə çevirir. Qərar və məbləğ dəyişmir: yoxlama alınmasa, qaralama qalır."""
         if out.get("_ai") or out.get("_fixed") or not llm.enabled() or os.getenv("REWRITE", "1") == "0":
             return out
         draft = out["reply"]
         hist = "\n".join(f"{'Abunəçi' if r == 'user' else 'Köməkçi'}: {t[:220]}" for r, t in state.get("history", [])[-4:])
-        res = llm.ask_json(self.POLISH, f"DİALOQ:\n{hist or '(yoxdur)'}\n\nSON MESAJ: {msg}\n\nQARALAMA:\n{draft}")
+        res = llm.ask_json(self.POLISH, f"DİALOQ:\n{hist or '(yoxdur)'}\n\nSON MESAJ: {msg}\n\nQARALAMA:\n{draft}", task="polish")
         txt = strip_ids((res or {}).get("reply", "")) if isinstance(res, dict) else ""
+        if txt and not nlu.analyse(msg, False).get("greet") and not re.match(r"\s*salam", draft, re.I):
+            txt = re.sub(r"^\s*(salam|salamlar|xoş gördük)[!,.]?\s*", "", txt, flags=re.I)
+            txt = txt[:1].upper() + txt[1:]
         if not txt:
             return out
         low_d, low_t = draft.lower(), txt.lower()

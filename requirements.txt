@@ -1,0 +1,5 @@
+# Əsas server yalnız Python standart kitabxanası ilə işləyir. Aşağıdakılar İSTƏYƏ BAĞLIDIR (PostgreSQL/Redis/Celery):
+redis>=5
+celery>=5.4
+pg8000>=1.31
+packaging>=23   # kombu redis transportu üçün (Python 3.15-də avtomatik gəlmir)

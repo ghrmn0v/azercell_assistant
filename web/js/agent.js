@@ -2,36 +2,48 @@
    Real: portalda aparılan söhbətlər və hesab məlumatı. Demo: işarələnmiş nümunə söhbətlər və trend. */
 window.Agent = (() => {
   let convs = [], sel = null, info = null, cop = null, mode = "reply", listQ = "", prio = "all", demo = JSON.parse(JSON.stringify(Data.DEMO_CONVS));
-  const ME = "Siz";
+  const ME = "Nərmin";  // daxil olmuş əməkdaş (Ayarlar: Nərmin Əhmədova)
 
   async function loadConvs() {
     let real = [];
     try { real = await api("/ui/sessions"); } catch (_) {}
     convs = real.map(r => { const p = Data.persona(r.fixture);
-      return {id: r.session_id, real: true, name: p.name, phone: p.phone, status: r.status === "pending" ? "pending" : r.status, assignee: r.assignee,
+      return {id: r.session_id, real: true, name: p.name, phone: p.phone + " · #" + r.session_id.slice(-4).toUpperCase(), status: r.status === "pending" ? "pending" : r.status, assignee: r.assignee,
         priority: r.crisis ? "urgent" : r.status === "pending" ? "high" : r.pending ? "high" : "normal", last: r.last, unread: r.status !== "resolved" && !r.assignee,
-        ts: new Date(r.ts * 1000).toLocaleTimeString("az", {hour: "2-digit", minute: "2-digit"}), crisis: r.crisis, count: r.count, paid: r.paid, fixture: r.fixture}; })
-      .concat(demo.map(d => ({...d, last: d.msgs[d.msgs.length - 1][1]})));
+        ts: new Date(r.ts * 1000).toLocaleTimeString("az", {hour: "2-digit", minute: "2-digit"}), crisis: r.crisis, count: r.count, paid: r.paid, fixture: r.fixture,
+        queuedAt: r.queued_at || null, handoff: r.handoff}; })
+      .concat(demo.map((d, i) => { if (d.queuedAt === undefined) d.queuedAt = d.status !== "resolved" && !d.assignee ? Date.now() / 1000 - 60 * (d.waitMin || 3 + i * 4) : null;
+        return {...d, last: d.msgs[d.msgs.length - 1][1]}; }));
   }
   const PR = {urgent: ["bad", "Təcili"], high: ["warn", "Yüksək"], normal: ["", "Normal"], low: ["", "Aşağı"]};
   const ST = {open: ["info", "Açıq"], pending: ["warn", "Gözləyir"], resolved: ["ok", "Həll olunub"]};
 
+  const RANK = {urgent: 0, high: 1, normal: 2, low: 3};
+  const waitS = c => c.queuedAt && !c.assignee && c.status !== "resolved" ? Math.max(0, Date.now() / 1000 - c.queuedAt) : null;
+  const fmtWait = s => s < 60 ? "<1 dəq" : Math.floor(s / 60) + " dəq";
+  const slaCls = s => s >= 600 ? "bad" : s >= 300 ? "warn" : "info";
+  // real portal müştəriləri həmişə demo nümunələrdən qabaqda; daxilində prioritet, sonra ən çox gözləyən
+  const queue = () => convs.filter(c => waitS(c) !== null).sort((a, b) => (a.demo ? 1 : 0) - (b.demo ? 1 : 0) || RANK[a.priority] - RANK[b.priority] || a.queuedAt - b.queuedAt);
+
   function filtered(view) {
     return convs.filter(c => (view === "mine" ? c.assignee === ME : view === "unassigned" ? !c.assignee : view === "pending" ? c.status === "pending" : view === "resolved" ? c.status === "resolved" : view === "inbox" ? c.status !== "resolved" : true)
       && (prio === "all" || c.priority === prio) && (!listQ || (c.name + c.phone + c.last).toLowerCase().includes(listQ.toLowerCase())))
-      .sort((a, b) => ({urgent: 0, high: 1, normal: 2, low: 3}[a.priority] - {urgent: 0, high: 1, normal: 2, low: 3}[b.priority]));
+      .sort((a, b) => (a.demo ? 1 : 0) - (b.demo ? 1 : 0) || RANK[a.priority] - RANK[b.priority] || (a.queuedAt || 9e12) - (b.queuedAt || 9e12));  // real əvvəl, prioritet, ən çox gözləyən
   }
 
   function listCol(view) {
     const list = filtered(view);
     return `<div class="listhd"><div class="search"><input class="input" id="cq" placeholder="Ad, nömrə, mesaj" value="${esc(listQ)}"></div>
       <div style="display:flex;gap:6px;align-items:center"><select class="input" id="cprio" style="flex:1"><option value="all">Bütün prioritetlər</option>${Object.entries(PR).map(([k, [, l]]) => `<option value="${k}" ${prio === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <button class="btn ghost sm" id="creload" title="Yenilə">↻</button></div></div>
+      <button class="btn ghost sm" id="creload" title="Yenilə">↻</button></div>
+      ${(() => { const q = queue(); const longest = q.length ? Math.max(...q.map(waitS)) : 0;
+        return `<div class="qbar"><div class="small"><b>Növbədə: ${q.length}</b>${q.length ? ` · ən uzun gözləmə <span class="badge ${slaCls(longest)}">${fmtWait(longest)}</span>` : " · gözləyən yoxdur"}</div>
+        <button class="btn primary sm" id="qnext" ${q.length ? "" : "disabled"}>Növbəti müraciəti götür</button></div>`; })()}</div>
       ${list.map(c => `<button class="conv ${sel && sel.id === c.id ? "on" : ""}" data-conv="${esc(c.id)}">
         <div class="r1">${c.unread ? '<span class="unread"></span>' : ""}<b>${esc(c.name)}</b><span class="tiny muted">${esc(c.ts)}</span></div>
         <div class="tiny muted">${esc(c.phone)}</div><div class="pv">${esc(c.last)}</div>
         <div class="r3"><span class="badge ${ST[c.status]?.[0] || ""}">${ST[c.status]?.[1] || c.status}</span>${c.priority !== "normal" ? `<span class="badge ${PR[c.priority][0]}">${PR[c.priority][1]}</span>` : ""}
-        <span class="badge">${c.assignee ? "👤 " + esc(c.assignee) : "təyin olunmayıb"}</span>${c.demo ? '<span class="badge demo">demo</span>' : '<span class="badge teal">portal</span>'}</div></button>`).join("")
+        <span class="badge">${c.assignee ? "👤 " + esc(c.assignee) : "təyin olunmayıb"}</span>${waitS(c) !== null ? `<span class="badge ${slaCls(waitS(c))}" title="Növbədə gözləmə (SLA: 5 dəq sarı, 10 dəq qırmızı)">⏱ ${fmtWait(waitS(c))}</span>` : ""}${c.handoff ? '<span class="badge warn">operator istəyir</span>' : ""}${c.demo ? '<span class="badge demo">demo</span>' : '<span class="badge teal">portal</span>'}</div></button>`).join("")
         || '<div class="empty"><b>Söhbət yoxdur</b>Müştəri portalında AI köməkçiyə yazın: söhbət burada görünəcək.</div>'}`;
   }
 
@@ -48,7 +60,7 @@ window.Agent = (() => {
     }
     return `<div class="th"><button class="btn ghost sm menu-back" id="backList" aria-label="Siyahıya qayıt">←</button><div class="grow"><b>${esc(sel.name)}</b> ${sel.demo ? '<span class="badge demo">demo</span>' : ""}<div class="tiny muted">${esc(sel.phone)}${sel.real ? " · portal söhbəti" : ""}</div></div>
       <select class="input" id="tstatus" aria-label="Status">${Object.entries(ST).map(([k, [, l]]) => `<option value="${k}" ${sel.status === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <select class="input" id="tassign" aria-label="Təyin et"><option value="">Təyin olunmayıb</option>${[ME, "Nərmin", "Kənan", "Ləman"].map(a => `<option ${sel.assignee === a ? "selected" : ""}>${a}</option>`).join("")}</select>
+      <select class="input" id="tassign" aria-label="Təyin et"><option value="">Təyin olunmayıb</option>${[ME, "Kənan", "Ləman", "Orxan"].map(a => `<option ${sel.assignee === a ? "selected" : ""}>${a}</option>`).join("")}</select>
       <button class="btn primary sm" id="tresolve">✓ Həll olundu</button></div>
       ${sel.crisis ? '<div class="note-demo" style="margin:10px 18px 0;background:var(--bad-soft);border-color:#f0c9c6;color:#9c2f2a">Diqqət: söhbətdə özünəzərər və ya zorakılıq ifadəsi var. Prioritetlə baxın, 112-yə yönləndirmə tövsiyə olunub.</div>' : ""}
       <div class="tl" id="tl">${items.join("") || '<div class="tsys">Mesaj yoxdur</div>'}</div>
@@ -137,10 +149,33 @@ window.Agent = (() => {
     $("#cq").onchange = e => { listQ = e.target.value; refreshList(); };
     $("#cprio").onchange = e => { prio = e.target.value; refreshList(); };
     $("#creload").onclick = async () => { await refreshList(); toast("Siyahı yeniləndi"); };
+    const qn = $("#qnext"); if (qn) qn.onclick = async () => {
+      const top = queue()[0]; if (!top) { toast("Növbədə gözləyən müraciət yoxdur"); return; }
+      const waited = fmtWait(waitS(top));
+      sel = top; await save({assignee: ME, status: "open"}); sel.queuedAt = null;
+      const d = demo.find(x => x.id === top.id); if (d) d.queuedAt = null;
+      toast(`${top.name} sizə təyin olundu (gözləmə: ${waited})`, "ok");
+      await refreshList(); await openConv(top.id); };
     const cnt = $("#inboxCnt"); if (cnt) cnt.textContent = convs.filter(c => c.status !== "resolved").length;
   }
 
+  let autoT = null, liveT = null;
+  async function liveThread() {  // açıq söhbətə müştərinin yeni mesajları canlı düşsün
+    if (!sel || !sel.real || !$("#tl")) return;
+    try {
+      const j = await api("/ui/session?sid=" + encodeURIComponent(sel.id));
+      const before = (info && info.history || []).length;
+      if ((j.history || []).length !== before || (j.notes || []).length !== (info && info.notes || []).length) {
+        const fresh = (j.history || []).slice(before).filter(([r]) => r === "user");
+        info = j; drawWork(true); if (fresh.length) toast("Müştəridən yeni mesaj");
+      }
+    } catch (_) {}
+  }
   async function workspace(view, arg) {
+    clearInterval(autoT); clearInterval(liveT);
+    liveT = setInterval(() => { if (!location.hash.startsWith("#/a/")) { clearInterval(liveT); return; } liveThread(); }, 3000);
+    autoT = setInterval(() => { if (!location.hash.startsWith("#/a/") || !$(".list-col")) { clearInterval(autoT); return; }
+      if (document.activeElement && document.activeElement.id === "cq") return; refreshList(); }, 10000);
     await loadConvs();
     const titles = {inbox: "Gələnlər", mine: "Mənə təyin olunan", unassigned: "Təyin olunmayan", all: "Bütün söhbətlər", pending: "Gözləyən", resolved: "Həll olunmuş"};
     App.shell("a", view, `<div class="ag"><div class="col list-col">${listCol(view)}</div><div class="col thread hide-m" id="thread"></div><div class="col copi copi-col" id="copi"></div></div>`, titles[view],

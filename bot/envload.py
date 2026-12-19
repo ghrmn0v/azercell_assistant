@@ -16,7 +16,7 @@ def load():
                 continue
             k, v = line.split("=", 1)
             k, v = k.strip().removeprefix("export ").strip(), v.strip().strip('"').strip("'")
-            if k and v and not os.environ.get(k):
+            if k and v and k not in os.environ:
                 os.environ[k] = v
 
 

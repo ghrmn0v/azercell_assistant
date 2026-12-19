@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: asiscell-t16
+    runtime: docker
+    plan: starter        # pulsuz plan 15 dəq boşdan sonra yatır: ilk sorğu 30-60 san çəkər, 20 san limitini keçər
+    healthCheckPath: /health
+    envVars:
+      - key: HP_URL
+        value: https://related-chair-salvaging.ngrok-free.dev/
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false

@@ -49,7 +49,7 @@ window.Assistant = (() => {
     return `<div class="msg bot"><div class="txt">${ussd(m.text)}</div>${richFor(m)}
       <div class="meta">${m.ms != null ? `<span class="badge ${m.via === "model" ? "info" : "teal"}">${m.via === "model" ? "AI model" : "ani cavab"} · ${(m.ms / 1000).toFixed(1)} san</span>` : ""}
       ${src.map((s, i) => `<button class="src" data-src="${i}" aria-expanded="false" title="${esc(s.title)}">${esc(s.id)}</button>`).join("")}
-      ${"speechSynthesis" in window ? `<button class="btn ghost sm" data-say aria-label="Səsləndir">🔊</button>` : ""}</div><div class="srcwrap"></div></div>`;
+      <button class="btn ghost sm" data-say aria-label="Səsləndir">🔊</button></div><div class="srcwrap"></div></div>`;
   }
 
   function draw() {
@@ -75,6 +75,13 @@ window.Assistant = (() => {
 
   async function send(text, opts = {}) {
     text = String(text || "").trim(); if (!text || busy) return null;
+    if (qState && qState.assigned && App.S.sid && !opts.ai) {  // canlı operator: mesaj birbaşa əməkdaşa gedir
+      msgs.push({role: "me", text}); draw();
+      try { await api("/ui/customer", {session_id: App.S.sid, text});
+        if (!opNoted) { msgs.push({role: "agent", text: "Mesajınız operator " + qState.assigned + "-ə çatdırıldı. Cavab burada görünəcək.", t: "sistem"}); opNoted = true; draw(); } }
+      catch (_) { msgs.push({role: "err", text: "Mesaj operatora çatdırılmadı, yenidən cəhd edin."}); draw(); }
+      return null;
+    }
     busy = true; msgs.push({role: "me", text});
     const typing = {role: "typing"}; msgs.push(typing); draw();
     const stages = ["Hesabınız yoxlanılır…", "Bilik bazasında axtarıram…", "Cavabı hazırlayıram…", "Hesablamanı yoxlayıram…"]; let si = 0;
@@ -95,8 +102,22 @@ window.Assistant = (() => {
     return out;
   }
 
+  let qState = null, qAssigned = null, opNoted = false;
+  function drawQueue() {
+    const b = $("#qban"); if (!b) return;
+    if (qState && qState.in_queue) b.innerHTML = `<div class="qbanner">⏳ Operator növbəsindəsiniz: <b>${qState.position}-ci</b> yer, təxmini gözləmə ~${qState.eta_min} dəq. AI köməkçi ilə yazışmağa davam edə bilərsiniz.</div>`;
+    else if (qState && qState.assigned) b.innerHTML = `<div class="qbanner ok">👤 Canlı operator ${esc(qState.assigned)} söhbətdədir: mesajlarınız birbaşa ona gedir.</div>`;
+    else b.innerHTML = "";
+  }
   async function pollAgent() {
     if (!App.S.sid || !$("#chatlog")) return;
+    try {
+      const q = await api("/ui/queue?sid=" + encodeURIComponent(App.S.sid));
+      if (q.assigned && q.assigned !== qAssigned && (qState && (qState.in_queue || qState.assigned))) toast("Operator " + q.assigned + " söhbətə qoşuldu", "ok");
+      if (q.in_queue || q.assigned) { qState = q; qAssigned = q.assigned || null; }
+      else if (qState && !q.assigned) { if (qState.assigned) { msgs.push({role: "agent", text: "Operator söhbəti bağladı. AI köməkçi yenidən sizinlədir.", t: "sistem"}); draw(); } qState = null; qAssigned = null; opNoted = false; }
+      drawQueue();
+    } catch (_) {}
     try {
       const j = await api("/ui/session?sid=" + encodeURIComponent(App.S.sid));
       const am = j.agent_messages || [];
@@ -105,22 +126,36 @@ window.Assistant = (() => {
   }
 
   function mount(el) {
-    el.innerHTML = `<div class="page" style="max-width:none"><div class="chatwrap">
+    const topics = [["Tarif seçimi və müqayisə", "İstifadəmə görə hansı tarif və ya paket mənim üçün daha sərfəlidir?"], ["İnternet limitinin artırılması", "İnternetim bitir, əlavə paket lazımdır"],
+      ["Xaricdə rominq qiymətləri", "Rominq necə işləyir və necə aktivləşdirim?"], ["Faktura və ödəniş sualı", "Pulum hara gedir? Balansımı izah et"], ["eSIM aktivləşdirilməsi", "eSIM necə aktivləşdirilir?"]];
+    el.innerHTML = `<div class="page v4chat" style="max-width:none"><div class="chatwrap">
+      <aside class="chist"><button class="btn primary" id="newChat" style="width:100%">+ Yeni Söhbət</button>
+        <label class="csearch" style="max-width:none;margin:10px 0"><span>⌕</span><input placeholder="Mövzularda axtar..." id="histQ"></label>
+        <div class="chlist">${topics.map(([t, q], k) => `<button class="${k === 0 ? "on" : ""}" data-q="${q}"><b>${t}</b><span>Sualı göndər</span></button>`).join("")}</div>
+        <div class="grow"></div><div class="cuser" style="border:1px solid var(--line);border-radius:10px;padding:8px 10px"><div class="avatar">${esc(Data.persona(App.S.fixture).name.split(" ").map(x => x[0]).join(""))}</div><div><b>${esc(Data.persona(App.S.fixture).name)}</b><span>Abunəçi</span></div></div></aside>
       <section class="chat" aria-label="AI köməkçi">
-        <div class="card-hd" style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)">
-          <div class="grow" style="flex:1"><h3>AI köməkçi</h3><div class="tiny muted">Cavablar bilik bazası və hesabınızla əsaslandırılır</div></div>
-          <button class="btn secondary sm" id="voiceBtn">🎧 Səsli rejim</button></div>
+        <div class="card-hd v4ch">
+          <span class="v4av"><span class="asislogo" aria-hidden="true"></span></span>
+          <div class="grow" style="flex:1"><h3>AsisCell AI Köməkçi</h3><div class="tiny"><span style="color:var(--ok)">Onlayn</span> <span class="muted">· Süni İntellekt Dəstəyi</span></div></div>
+          <button class="btn secondary sm" id="voiceBtn">🎙 Səsli rejim</button>
+          <a class="btn secondary sm" href="#/c/explore">▥ Müqayisə aləti</a>
+          <button class="btn secondary sm opv4" id="opBtn" title="Canlı operatorla danışmaq">☊ Canlı operatora keç</button></div>
+        <div id="qban"></div>
         <div class="log" id="chatlog" aria-live="polite"></div>
         <div class="sttbar hidden" id="sttbar"></div>
         <div class="sugg" id="chatsugg"></div>
         <div class="composer">
+          <button class="ibtn" type="button" title="Fayl əlavə et" onclick="toast('Fayl göndərmə bu demoda deaktivdir')">📎</button>
+          <button class="ibtn" type="button" title="Şəkil əlavə et" onclick="toast('Şəkil göndərmə bu demoda deaktivdir')">🖼</button>
           <button class="ibtn" id="micBtn" aria-label="Səslə yaz" title="Səslə yaz (mətn göndərilməzdən əvvəl redaktə oluna bilər)">🎙</button>
-          <textarea class="input" id="chatin" rows="1" placeholder="Mesajınızı yazın…" aria-label="Mesaj"></textarea>
+          <textarea class="input" id="chatin" rows="1" placeholder="AI Köməkçiyə yazın (məs. Balansımı yoxla, Tarifimi dəyiş)..." aria-label="Mesaj"></textarea>
           <button class="ibtn send" id="sendBtn" aria-label="Göndər">➤</button>
         </div>
       </section>
       <aside class="chat-side" id="chatside"></aside></div></div>`;
     const ta = $("#chatin");
+    $("#newChat").onclick = async () => { await App.ensureSession(true); reset(); mount(el); toast("Yeni söhbət başladı", "ok"); };
+    $("#histQ").oninput = e => { const q = e.target.value.toLowerCase(); el.querySelectorAll(".chlist button").forEach(b => b.style.display = b.innerText.toLowerCase().includes(q) ? "" : "none"); };
     const go = () => { const v = ta.value; ta.value = ""; ta.style.height = ""; send(v); };
     $("#sendBtn").onclick = go;
     ta.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } };
@@ -133,8 +168,14 @@ window.Assistant = (() => {
     });
     $("#micBtn").onclick = () => Voice.stt(ta);
     $("#voiceBtn").onclick = () => Voice.openMode();
+    $("#opBtn").onclick = async () => {
+      if (!App.S.sid) { toast("Əvvəlcə köməkçiyə bir mesaj yazın", "bad"); return; }
+      try { const q = await api("/ui/handoff", {session_id: App.S.sid}); qState = q; drawQueue(); toast("Operator növbəsinə əlavə olundunuz", "ok"); }
+      catch (_) { toast("Növbəyə qoşulmaq alınmadı", "bad"); }
+    };
+    drawQueue();
     draw();
-    clearInterval(pollT); pollT = setInterval(pollAgent, 8000);
+    clearInterval(pollT); pollT = setInterval(pollAgent, 3000);
   }
   return {mount, send, reset, draw, get msgs() { return msgs; }};
 })();
@@ -252,12 +293,32 @@ window.Voice = (() => {
   }
   function finishStt() { stt.finish && stt.finish(); }
 
-  function speak(text, onend) {
-    if (!("speechSynthesis" in window)) { onend && onend(); return; }
-    const u = new SpeechSynthesisUtterance(String(text).replace(/\*[\d*#]+#/g, m => m.split("").join(" ")));
-    u.lang = "az-AZ"; const v = speechSynthesis.getVoices().find(v => /^az/i.test(v.lang)) || speechSynthesis.getVoices().find(v => /^tr/i.test(v.lang));
-    if (v) u.voice = v; u.onend = () => onend && onend(); u.onerror = () => onend && onend();
-    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  /* Səsləndirmə: ElevenLabs (server) -> Azərbaycan/türk brauzer səsi. Uyğun səs yoxdursa, ingiliscə OXUMURUQ. */
+  let player = null, speakTok = 0;
+  const brVoice = () => { const vs = ("speechSynthesis" in window) ? speechSynthesis.getVoices() : [];
+    return vs.find(v => /^az/i.test(v.lang)) || vs.find(v => /^tr/i.test(v.lang)) || null; };
+  function stopSpeaking() {
+    speakTok++;
+    if (player) { try { player.pause(); } catch (_) {} player = null; }
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+  }
+  function isSpeaking() { return !!(player && !player.paused) || ("speechSynthesis" in window && speechSynthesis.speaking); }
+  async function speak(text, onend) {
+    stopSpeaking(); const tok = speakTok; const done = () => { if (tok === speakTok) onend && onend(); };
+    try {
+      const r = await fetch("/ui/tts", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({text})});
+      if (tok !== speakTok) return;
+      if (r.ok) {
+        const j = await r.json();
+        const a = new Audio("data:" + j.mime + ";base64," + j.audio); player = a;
+        a.onended = () => { if (player === a) player = null; done(); }; a.onerror = () => { if (player === a) player = null; done(); };
+        await a.play(); return;
+      }
+    } catch (_) { if (tok !== speakTok) return; }
+    const v = brVoice();
+    if (!v) { toast("Azərbaycan dilində səs yoxdur: .env faylına ELEVENLABS_API_KEY əlavə edin. Cavab ekranda göstərilir."); done(); return; }
+    const u = new SpeechSynthesisUtterance(String(text)); u.lang = v.lang; u.voice = v;
+    u.onend = done; u.onerror = done; speechSynthesis.speak(u);
   }
 
   function openMode() {
@@ -270,7 +331,7 @@ window.Voice = (() => {
         <div class="vcap" id="vcap"></div>
         <div class="vctl"><button class="btn primary" id="vTalk">🎙 Danış</button><button class="btn secondary" id="vMute">Səsi söndür</button>
           <button class="btn secondary" id="vInt" disabled>Sözünü kəs</button><button class="btn danger" id="vEnd">Bitir</button></div>
-        <div class="tiny muted" style="max-width:520px;text-align:center">Səs Gemini ilə mətnə çevrilir, cavab brauzerin səsləndirməsi ilə oxunur. Səs yazısı saxlanmır. Söhbət mətn rejimi ilə eynidir. Mikrofon yalnız “Dinləyirəm” yazanda aktivdir. Ödəniş təsdiqi səslə yox, ekrandakı düymə ilə verilir.</div>
+        <div class="tiny muted" style="max-width:520px;text-align:center">Səs ElevenLabs (və ya Gemini) ilə mətnə çevrilir, cavabı ElevenLabs Azərbaycan dilində səsləndirir. Səs yazısı saxlanmır. Söhbət mətn rejimi ilə eynidir. Mikrofon yalnız “Dinləyirəm” yazanda aktivdir. Ödənişi aydın «bəli, aktiv et» deməklə və ya ekrandakı düymə ilə təsdiqləyə bilərsiniz; təsdiqdən əvvəl məbləğ həmişə səsləndirilir.</div>
         <div id="vconfirm" style="width:100%;max-width:460px"></div>
       </div><div class="vside"><h3 style="margin-bottom:6px">Canlı transkript</h3><div id="vlog"></div></div></div>`;
     document.body.appendChild(ov);
@@ -290,18 +351,21 @@ window.Voice = (() => {
       if (out.pending) showConfirm();
       if (mode.muted) { st("", "Cavab ekranda. Davam etmək üçün “Danış” basın."); return; }
       st("speaking", "Danışıram… (sözümü kəsə bilərsiniz)"); $("#vInt").disabled = false;
-      speak(out.text, () => { if (!mode) return; $("#vInt").disabled = true; st("", "Növbəti sual üçün “Danış” basın."); });
+      speak(out.text, () => { if (!mode) return; $("#vInt").disabled = true;
+        if (mode.live && !mode.muted && mode.auto !== false) setTimeout(() => { if (mode && !mode.listening) listen(); }, 350);  // canlı söhbət: cavabdan sonra özü dinləyir
+        else st("", "Növbəti sual üçün “Danış” basın."); });
     }
     async function listen() {
       if (!mode || !mode.live) return;
-      if (App.S.pendingQuote) { st("", "Təklif təsdiq gözləyir. Ekrandakı düymə ilə təsdiqləyin və ya ləğv edin."); showConfirm(); return; }
-      if (speechSynthesis.speaking) speechSynthesis.cancel();
+      const waiting = !!App.S.pendingQuote;
+      if (waiting) showConfirm();  // səslə "bəli, aktiv et" / "xeyr" demək və ya düyməyə basmaq olar
+      if (isSpeaking()) stopSpeaking();
       if (serverSTT && Recorder.ok) {
         let r, stopping = false;
         const stop = async () => {
           if (stopping || !r) return; stopping = true; mode && (mode.listening = false); $("#vTalk").textContent = "🎙 Danış";
           const audio = r.stop(); mode && (mode.rec = null);
-          if (!audio) { st("", "Səs eşidilmədi. Yenidən “Danış” basın."); return; }
+          if (!audio) { st("", "Səs eşidilmədi. Danışmaq üçün “Danış” basın."); return; }
           st("thinking", "Səs mətnə çevrilir…");
           try { await handleText(await Recorder.transcribe(audio)); }
           catch (e) { if (String(e.message).includes("no_key")) serverSTT = false; st("", "Tanıma alınmadı. Yenidən cəhd edin."); }
@@ -310,7 +374,7 @@ window.Voice = (() => {
           r = await Recorder.start({onAuto: stop, onLevel: (lv) => { const o = $("#orb"); o && (o.style.transform = `scale(${1 + lv * 0.25})`); }});
         } catch (e) { st("", "Mikrofon icazəsi yoxdur."); $("#vconn").className = "badge warn"; $("#vconn").textContent = "Xəta"; return; }
         mode.rec = {stop, abort: () => r.cancel()}; mode.listening = true;
-        st("listening", "Dinləyirəm… susanda özüm dayanacağam"); $("#vTalk").textContent = "■ Dayan";
+        st("listening", waiting ? "Dinləyirəm… «bəli, aktiv et» və ya «xeyr» deyin, ya da düyməyə basın" : "Dinləyirəm… susanda özüm dayanacağam"); $("#vTalk").textContent = "■ Dayan";
         return;
       }
       if (!SR) return;
@@ -335,10 +399,10 @@ window.Voice = (() => {
       $("#vc1").onclick = () => done("Bəli, aktiv et"); $("#vc0").onclick = () => done("Xeyr, istəmirəm");
     }
     $("#vTalk").onclick = () => { if (mode.listening && mode.rec) mode.rec.stop(); else listen(); };
-    $("#vMute").onclick = () => { mode.muted = !mode.muted; $("#vMute").textContent = mode.muted ? "Səsi aç" : "Səsi söndür"; if (mode.muted) speechSynthesis.cancel(); };
-    $("#vInt").onclick = () => { speechSynthesis.cancel(); $("#vInt").disabled = true; listen(); };
-    const close = () => { if (mode && mode.rec) try { (mode.rec.abort || mode.rec.stop).call(mode.rec); } catch (_) {} speechSynthesis && speechSynthesis.cancel(); mode = null; ov.remove(); Assistant.draw(); };
+    $("#vMute").onclick = () => { mode.muted = !mode.muted; $("#vMute").textContent = mode.muted ? "Səsi aç" : "Səsi söndür"; if (mode.muted) stopSpeaking(); };
+    $("#vInt").onclick = () => { stopSpeaking(); $("#vInt").disabled = true; listen(); };
+    const close = () => { if (mode && mode.rec) try { (mode.rec.abort || mode.rec.stop).call(mode.rec); } catch (_) {} stopSpeaking(); mode = null; ov.remove(); Assistant.draw(); };
     $("#vEnd").onclick = close; $("#vText").onclick = close;
   }
-  return {stt, speak, openMode};
+  return {stt, speak, stopSpeaking, openMode};
 })();

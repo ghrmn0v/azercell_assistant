@@ -8,7 +8,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from hp_client import account, request
-from bot import engine, llm, nlu
+from bot import engine, llm, nlu, platform
 from bot.engine import PACKS, azn
 
 
@@ -54,7 +54,7 @@ def sessions(ui_bot):
         out.append({"session_id": sid, "ts": ts, "last": users[-1][:140], "count": len(users),
                     "fixture": st.get("fixture"), "status": st.get("status", "open"), "assignee": st.get("assignee"),
                     "paid": sum(1 for e in st.get("events", []) if e["kind"] == "paid"),
-                    "pending": bool(st.get("pending")),
+                    "pending": bool(st.get("pending")), "queued_at": st.get("queued_at"), "handoff": bool(st.get("handoff")),
                     "crisis": any(nlu.analyse(t, False).get("crisis") for t in users[-3:])})
     return out
 
@@ -66,15 +66,32 @@ def update_session(ui_bot, msg):
     st = ui_bot.store.load(sid)
     if "status" in msg:
         st["status"] = str(msg["status"])[:20]
+        if st["status"] == "pending" and not st.get("queued_at"):
+            st["queued_at"] = time.time()
+        if st["status"] == "resolved":
+            st.pop("queued_at", None)
+            st.pop("handoff", None)
     if "assignee" in msg:
         st["assignee"] = str(msg["assignee"])[:40] or None
+        if st["assignee"]:
+            st["picked_at"] = time.time()
     if msg.get("note"):
         st.setdefault("notes", []).append({"t": time.strftime("%H:%M"), "author": str(msg.get("author") or "Əməkdaş")[:40],
                                            "text": str(msg["note"])[:600]})
     if msg.get("agent_reply"):
         st.setdefault("agent_messages", []).append({"t": time.strftime("%H:%M"), "text": str(msg["agent_reply"])[:1000]})
-        st["history"] = (st.get("history", []) + [["agent", str(msg["agent_reply"])[:600]]])[-20:]
+        st["history"] = (st.get("history", []) + [["agent", str(msg["agent_reply"])[:600]]])[-30:]
     ui_bot.store.save(sid, f"agent-{time.time()}", st, {"reply": "", "source_ids": []})
+    agent = str(msg.get("author") or st.get("assignee") or "Əməkdaş")[:40]
+    now = int(time.time() * 1000)
+    if msg.get("assignee"):
+        platform.emit("ConversationAssigned", {"session_id": sid, "agent": st["assignee"]}, event_id=f"assign:{sid}:{now}")
+    if msg.get("status") == "resolved":
+        platform.emit("ConversationResolved", {"session_id": sid, "agent": agent}, event_id=f"resolved:{sid}:{now}")
+    if msg.get("agent_reply"):
+        platform.audit("support.agent_reply", "agent", agent, correlation_id=sid, chars=len(str(msg["agent_reply"])))
+    if msg.get("note"):
+        platform.audit("support.internal_note", "agent", agent, correlation_id=sid)
     return 200, session_info(ui_bot, sid)
 
 
@@ -170,6 +187,103 @@ def ticket(ui_bot, msg):
          "text": str(msg.get("text") or "")[:800], "created": time.strftime("%d.%m %H:%M"), "status": "Açıq"}
     st.setdefault("tickets", []).append(t)
     st["status"] = "pending"
+    if not st.get("queued_at"):
+        st["queued_at"] = time.time()
     st["history"] = (st.get("history", []) + [["user", f"[Dəstək müraciəti · {t['category']}] {t['text']}"]])[-20:]
     ui_bot.store.save(sid, f"ticket-{t['id']}", st, {"reply": "", "source_ids": []})
+    platform.emit("SupportTicketCreated", {"session_id": sid, "ticket_id": t["id"], "category": t["category"]},
+                  event_id=f"ticket:{sid}:{t['id']}")
     return 200, {"ticket": t, "tickets": st["tickets"]}
+
+
+# ---------------------------------------------------------------- növbə (əməkdaş paneli + müştəri tərəfi)
+AVG_HANDLE_MIN = 3  # bir müraciətə orta baxış vaxtı (dəq): təxmini gözləmə üçün
+
+
+def _prio(st):
+    users = [t for r, t in st.get("history", []) if r == "user"]
+    if any(nlu.analyse(t, False).get("crisis") for t in users[-3:]):
+        return 0  # təcili
+    if st.get("status") == "pending" or st.get("pending"):
+        return 1  # yüksək
+    return 2
+
+
+def _waiting(ui_bot):
+    """Növbədə gözləyənlər: təyin olunmayıb, həll olunmayıb, növbəyə düşmə vaxtı var. Sıra: prioritet, sonra ən çox gözləyən."""
+    db = ui_bot.store
+    with db.lock:
+        rows = db.db.execute("SELECT sid, state FROM sessions ORDER BY ts DESC LIMIT 200").fetchall()
+    out = []
+    for sid, raw in rows:
+        st = json.loads(raw)
+        if st.get("queued_at") and not st.get("assignee") and st.get("status") != "resolved":
+            out.append((_prio(st), st["queued_at"], sid))
+    return sorted(out)
+
+
+def queue_status(ui_bot, sid):
+    st = ui_bot.store.load(sid)
+    if st.get("status") == "resolved" or not st.get("queued_at") and not st.get("assignee"):
+        return {"in_queue": False}
+    if st.get("assignee"):
+        return {"in_queue": False, "assigned": st["assignee"]}
+    wl = _waiting(ui_bot)
+    pos = next((i for i, w in enumerate(wl) if w[2] == sid), None)
+    if pos is None:
+        return {"in_queue": False}
+    return {"in_queue": True, "position": pos + 1, "ahead": pos, "eta_min": max(1, (pos + 1) * AVG_HANDLE_MIN),
+            "waited_s": int(time.time() - st["queued_at"])}
+
+
+def handoff(ui_bot, msg):
+    """Müştəri operatora qoşulmaq istəyir: növbəyə düşür, əməkdaş üçün qısa xülasə daxili qeyd kimi əlavə olunur."""
+    sid = str(msg.get("session_id") or "")
+    if not sid:
+        return 400, {"error": "no_session"}
+    st = ui_bot.store.load(sid)
+    if not st.get("queued_at") or st.get("status") == "resolved":
+        st["queued_at"] = time.time()
+        st.pop("assignee", None)
+    st["status"] = "pending"
+    st["handoff"] = True
+    asks = [t for r, t in st.get("history", []) if r == "user"][-3:]
+    if asks:
+        st.setdefault("notes", []).append({"t": time.strftime("%H:%M"), "author": "Sistem",
+                                           "text": "Müştəri operatora qoşulmaq istədi. Son müraciətlər: " + " | ".join(a[:120] for a in asks)})
+    st["history"] = (st.get("history", []) + [["user", "[Operatora qoşulma istəyi]"]])[-20:]
+    ui_bot.store.save(sid, f"handoff-{time.time()}", st, {"reply": "", "source_ids": []})
+    platform.emit("SupportHandoffRequested", {"session_id": sid}, event_id=f"handoff:{sid}:{int(st['queued_at'])}")
+    return 200, queue_status(ui_bot, sid)
+
+
+def queue_next(ui_bot, msg):
+    """Əməkdaş "Növbəti müraciəti götür": ən vacib və ən çox gözləyən müraciət ona təyin olunur."""
+    agent = str(msg.get("agent") or "Əməkdaş")[:40]
+    wl = _waiting(ui_bot)
+    if not wl:
+        return 200, {"session_id": None}
+    sid = wl[0][2]
+    st = ui_bot.store.load(sid)
+    st["assignee"] = agent
+    st["status"] = "open"
+    st["picked_at"] = time.time()
+    ui_bot.store.save(sid, f"pick-{time.time()}", st, {"reply": "", "source_ids": []})
+    platform.emit("ConversationAssigned", {"session_id": sid, "agent": agent}, event_id=f"assign:{sid}:{int(st['picked_at'] * 1000)}")
+    return 200, {"session_id": sid, "waited_s": int(st["picked_at"] - st.get("queued_at", st["picked_at"]))}
+
+
+def customer_message(ui_bot, msg):
+    """Operator söhbətə qoşulubsa, müştərinin mesajı AI-yə yox, birbaşa əməkdaşa gedir."""
+    sid = str(msg.get("session_id") or "")
+    text = str(msg.get("text") or "").strip()[:1000]
+    if not sid or not text:
+        return 400, {"error": "empty"}
+    st = ui_bot.store.load(sid)
+    st["history"] = (st.get("history", []) + [["user", text]])[-30:]
+    st["last_customer_at"] = time.time()
+    if st.get("status") == "resolved":
+        st["status"] = "open"
+    ui_bot.store.save(sid, f"cust-{time.time()}", st, {"reply": "", "source_ids": []})
+    platform.audit("support.customer_message", "customer", sid, correlation_id=sid, chars=len(text))
+    return 200, {"ok": True, "assignee": st.get("assignee")}

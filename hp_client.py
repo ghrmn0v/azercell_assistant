@@ -13,6 +13,17 @@ def request(url,body=None,bearer="",timeout=10):
         raw=json.dumps(body,ensure_ascii=False,allow_nan=False).encode("utf-8")
         headers['Content-Type']="application/json"
     if bearer:headers["Authorization"]="Bearer "+bearer
+    if raw is None:  # GET /account: açıq saxlanan bağlantı (sürət). POST /activate həmişə ayrıca, təkrarsız gedir.
+        try:
+            from bot import keepalive
+            code,payload=keepalive.request("GET",url,headers,None,timeout)
+            if len(payload)>262144:return 502,{"error":"oversize_reply"}
+            try:return code,json.loads(payload.decode("utf-8"))
+            except ValueError:return code,{"error":"non_json_http_error"}
+        except ImportError:
+            pass
+        except (OSError,http.client.HTTPException):
+            return 0,{"error":"transport_or_json_error"}
     req=urllib.request.Request(url,raw,headers)
     opener=urllib.request.build_opener(NoRedirect())
     try:
