@@ -71,7 +71,6 @@ window.App = (() => {
           <a class="clogo" href="#/c/overview">${LOGO}<span>Asis<b>Cell</b></span></a>
           <div class="ctitle"><b>Müştəri Portalı${active === "assistant" ? " • AI Köməkçi" : ""}</b><span>Şəxsi kabinet › ${esc(crumb)}</span></div>
           <label class="csearch"><span>⌕</span><input placeholder="Xidmətlər, tariflər və dəstək üzrə axtarış..." id="csearch"><kbd>⌘K</kbd></label>
-          <div class="clang"><b>AZ</b><span>EN</span><span>RU</span></div>
           <button class="cbell" id="cbell" aria-label="Bildirişlər">🔔<i id="cbellDot" hidden></i></button><div class="npanel" id="npanel" hidden></div>
           <a class="cbal" href="#/c/overview">▭ ${bal}</a>
           <div class="cuser"><div class="avatar">${esc(p.name.split(" ").map(x => x[0]).join(""))}</div><div><b>${esc(p.name)}</b><span>${esc(p.phone)}</span></div><a class="tiny muted" href="#/" title="Mühiti dəyiş">⌄</a></div>

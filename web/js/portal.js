@@ -312,8 +312,6 @@ window.Portal = (() => {
       <div class="note-demo" style="margin-bottom:14px">Demo: bu sınaq versiyasında ayarlar yalnız bu brauzerdə saxlanılır.</div>
       <div class="grid g2">
         <div class="card"><div class="hd"><h3>Şəxsi məlumatlar</h3></div><div class="bd"><div class="kv"><span>Ad, soyad</span><span>${esc(p.name)}</span></div><div class="kv"><span>Nömrə</span><span>${esc(p.phone)}</span></div><div class="kv"><span>Xətt növü</span><span>Fakturasız</span></div></div></div>
-        <div class="card"><div class="hd"><h3>Dil</h3></div><div class="bd"><div class="seg" id="langSeg"><button class="${S.lang === "az" ? "on" : ""}" data-v="az">Azərbaycanca</button><button class="${S.lang === "en" ? "on" : ""}" data-v="en">English (qismən)</button></div>
-          <p class="small muted">Köməkçi Azərbaycan dilində cavab verir.</p></div></div>
         <div class="card"><div class="hd"><h3>Bildirişlər</h3></div><div class="bd">${[["push", "Balans azalanda xəbər ver"], ["sms", "Paket bitəndə SMS"], ["news", "Kampaniyalar"]].map(([k, l]) => `<label class="kv" style="cursor:pointer"><span>${l}</span><input type="checkbox" data-pref="${k}" ${pref[k] ? "checked" : ""}></label>`).join("")}</div></div>
         <div class="card"><div class="hd"><h3>Məxfilik və təhlükəsizlik</h3></div><div class="bd">
           <label class="kv" style="cursor:pointer"><span>Söhbət tarixçəsini bu cihazda göstər</span><input type="checkbox" data-pref="history" ${pref.history ? "checked" : ""}></label>
@@ -368,7 +366,6 @@ window.Portal = (() => {
     }
     if (page === "settings") {
       v.querySelectorAll("[data-pref]").forEach(c => c.onchange = () => { const p = JSON.parse(localStorage.getItem("hp.pref") || "{}"); p[c.dataset.pref] = c.checked; localStorage.setItem("hp.pref", JSON.stringify(p)); toast("Saxlanıldı"); });
-      $$("#langSeg button").forEach(b => b.onclick = () => { S.lang = b.dataset.v; toast(S.lang === "en" ? "English: yalnız bəzi başlıqlar (demo)" : "Azərbaycan dili"); render("settings"); });
       $("#endSess").onclick = async () => { await App.ensureSession(true); toast("Yeni sessiya başladı", "ok"); location.hash = "#/c/overview"; };
     }
   }
