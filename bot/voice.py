@@ -88,6 +88,11 @@ def speakable(text):
     fix = {"dir": "dır", "dır": "dır", "lik": "lıq", "lıq": "lıq", "dan": "dan", "dən": "dan", "a": "a", "ə": "a", "ı": "ı", "i": "ı"}
     t = re.sub(r"manat-(\w+)", lambda m: "manat" + fix.get(m.group(1), m.group(1)), t)
     t = re.sub(r"(\d+(?:[.,]\d+)?)\s*GB\b-?", r"\1 giqabayt", t)
+    t = re.sub(r"\b(?:GB|Gb|gb|gigabyte|gigabayt)\b-?", "giqabayt", t)  # tək "GB" də ingiliscə oxunmasın
+    t = re.sub(r"(?:HackProp\s+)?Wallet\s+(?=pulqab)", "", t)            # "HackProp Wallet pulqabından" -> "pulqabından"
+    suf = {"də": "nda", "da": "nda", "dan": "ndan", "dən": "ndan", "a": "na", "ə": "na", "ı": "nı", "i": "nı", "ın": "nın", "in": "nın"}
+    t = re.sub(r"(?:HackProp\s+)?Wallet(?:-?(də|da|dən|dan|ın|in|a|ə|ı|i)\b)?", lambda m: "pulqabı" + suf.get(m.group(1) or "", ""), t)
+    t = re.sub(r"\bHackProp\b\s*", "", t)
     t = re.sub(r"[•\-–]\s+", "", t)
     return re.sub(r"\s+", " ", t).strip()[:1500]
 
