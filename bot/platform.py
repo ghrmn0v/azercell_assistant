@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = os.getenv("PLATFORM_DB", str(ROOT / "platform.sqlite3"))
+DB_PATH = os.getenv("PLATFORM_DB", os.path.join(os.getenv("STATE_DIR") or str(ROOT), "platform.sqlite3"))
 
 # ---------------------------------------------------------------- sirlərin gizlədilməsi
 _SECRET_KEYS = re.compile(r"token|secret|password|authorization|api[_-]?key|bearer|card|pin", re.I)

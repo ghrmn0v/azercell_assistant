@@ -123,7 +123,7 @@ class Assistant:
         self.base = base
         self.kb = KB()
         self.system = llm.build_system(self.kb.core_text)
-        self.store = Store(db_path or str(ROOT / "assistant_state.sqlite3"))
+        self.store = Store(db_path or os.path.join(os.getenv("STATE_DIR") or str(ROOT), "assistant_state.sqlite3"))  # STATE_DIR: buludda davamlı disk
         self.locks = collections.defaultdict(threading.Lock)
         self.locks_guard = threading.Lock()
 

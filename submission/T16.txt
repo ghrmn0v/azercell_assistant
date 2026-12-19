@@ -1,4 +1,4 @@
 team=T16
 name=AbsoluteDevs
-url=https://libs-dramatic-solutions-motivation.trycloudflare.com/chat
+url=https://azercellassistant-production.up.railway.app/chat
 build=T16.zip

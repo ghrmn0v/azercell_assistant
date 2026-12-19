@@ -234,7 +234,7 @@ def main():
         raise SystemExit(0 if ok else 1)
     bot = Assistant(a.service.rstrip("/"))
     ui_base = os.getenv("UI_SERVICE_URL", "http://127.0.0.1:8765").rstrip("/")
-    ui_bot = bot if ui_base == bot.base else Assistant(ui_base, db_path=str(Path(__file__).resolve().parent / "ui_state.sqlite3"))
+    ui_bot = bot if ui_base == bot.base else Assistant(ui_base, db_path=os.path.join(os.getenv("STATE_DIR") or str(Path(__file__).resolve().parent), "ui_state.sqlite3"))
 
     class S(ThreadingHTTPServer):
         request_queue_size = 128
