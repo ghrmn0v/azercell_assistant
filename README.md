@@ -53,3 +53,4 @@ Eyni tətbiq və sınaq skripti eyni hesab xidmətinə qoşulmalıdır. Lokal ü
 - [Texniki müqavilə](API.md) və [ətraflı təlimat](STARTER.md) öz tətbiqinizi inteqrasiya etməyə kömək edir. sample_chat.py yalnız bağlantı və mobil balans yoxlaması üçündür.
 - Şənbə günü saat 22:00-dək komandanızın adını və işlək /chat ünvanını göndərin. Təşkilatçılar tətbiqin nüsxəsini öz sistemlərində saxlamırlarsa, işlək ZIP nüsxəsini də qapalı kanalla təqdim edin. Məxfi açarları və giriş məlumatlarını çıxarın. Çərşənbə günü eyni versiyanı göstərin.
 # azercell_assistant
+# azercell_assistant
